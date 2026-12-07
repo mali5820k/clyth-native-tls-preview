@@ -1,0 +1,26 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+// Public differential test vectors only. This executable never serves requests.
+import rsasecret
+SecretBytes testLoad(string path) {
+    Vector<uint8> bytes=new Vector<uint8>(); readBytes(path,bytes);
+    SecretBytes out=new SecretBytes(bytes.size()); int32 i=0;
+    while (i<bytes.size()) { out.set(i,bytes[i]); i=i+1; }
+    return out.transfer();
+}
+int32 main() {
+    SecretBytes mod=testLoad("n"); int32 bytes=mod.size(); int32 n=bytes/4;
+    SecretBytes a=testLoad("a"); SecretBytes exp=testLoad("e");
+    if (n<1 || n>128 || n*4!=bytes || a.size()!=bytes || exp.size()>512) { return 2; }
+    SecretBytes tmp=new SecretBytes(bytes); SecretBytes plainOne=new SecretBytes(bytes); rsPut(plainOne,0,1);
+    SecretBytes montOne=new SecretBytes(bytes); rsPut(montOne,0,1);
+    SecretBytes t=new SecretBytes((n*2+2)*4);
+    uint32 mm=rsWord(mod,0); int32 i=0;
+    while (i<5) { mm=mm*(2-rsWord(mod,0)*mm); i=i+1; } mm=0-mm;
+    i=0; while (i<bytes*8) { rsDouble(a,mod,tmp,n); rsDouble(montOne,mod,tmp,n); i=i+1; }
+    rsPrivateExp(tmp,a,exp,montOne,mod,mm,t,n);
+    rsMont(tmp,tmp,plainOne,mod,mm,t,n);
+    Vector<uint8> output=new Vector<uint8>(); i=0;
+    while (i<bytes) { output.push(tmp.get(i)); i=i+1; }
+    writeBytes("result",output); return 0;
+}

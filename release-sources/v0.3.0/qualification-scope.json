@@ -1,0 +1,15 @@
+{
+  "archive": "https://github.com/mali5820k/clyth-native-tls-preview/releases/download/v0.3.0/clyth-native-tls-experimental-0.3.0-x86_64-linux-musl.tar.gz",
+  "archiveContainsSources": true,
+  "blake2b256": "9b5b0165202210b69f6536753f7a2a2e9d433d39983ae4d6823ccc0c44c2d0bb",
+  "compiler": "1.0.0",
+  "id": "native-tls-preview",
+  "installMethod": "manual tar extraction",
+  "repository": "https://github.com/mali5820k/clyth-native-tls-preview",
+  "repositoryName": "clyth-native-tls-preview",
+  "scope": "Experimental integrated RSA-PSS signer, extended X.509 paths, AES-GCM, P-256 and native clythp HTTPS transport. Approved only for isolated qualification; OpenSSL remains the installed SDK fallback.",
+  "sha256": "e1f13e0cd27acbab0520d9e425917b91f94a10ea02bc4591562c0d483564e480",
+  "status": "experimental",
+  "target": "x86_64-linux-musl",
+  "version": "0.3.0"
+}

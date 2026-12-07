@@ -1,0 +1,22 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+// Qualification harness. Every scalar and exported secret here is a test fixture.
+import p256
+int32 main() {
+    try {
+        Vector<uint8> fixture=new Vector<uint8>(); readBytes("scalar",fixture);
+        SecretBytes s=new SecretBytes(fixture.size()); int32 i=0;
+        while (i<fixture.size()) { s.set(i,fixture[i]); i=i+1; }
+        Vector<uint8> peer=new Vector<uint8>(); readBytes("peer",peer);
+        Vector<uint8> mode=new Vector<uint8>(); readBytes("mode",mode);
+        if (mode.size()!=1) { return 2; }
+        if (mode[0]==0) {
+            Vector<uint8> share=p256Public(s); writeBytes("output",share);
+        } else {
+            SecretBytes x=p256Shared(s,peer); Vector<uint8> shared=new Vector<uint8>();
+            i=0; while (i<x.size()) { shared.push(x.get(i)); i=i+1; }
+            writeBytes("output",shared);
+        }
+        return 0;
+    } catch (Exception failure) { return 1; }
+}

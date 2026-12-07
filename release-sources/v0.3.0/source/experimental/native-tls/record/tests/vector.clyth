@@ -1,0 +1,20 @@
+// SPDX-FileCopyrightText: 2022 Muhammad H. Ali (mali5820k)
+// SPDX-License-Identifier: MIT
+import aesgcm
+SecretBytes testSecret(string path) {
+    Vector<uint8> bytes=new Vector<uint8>(); readBytes(path,bytes);
+    SecretBytes secret=new SecretBytes(bytes.size()); int32 i=0;
+    while (i<bytes.size()) { secret.set(i,bytes[i]); i=i+1; }
+    return secret.transfer();
+}
+int32 main() {
+    SecretBytes key=testSecret("key"); SecretBytes nonce=testSecret("iv"); SecretBytes plain=testSecret("plain");
+    Vector<uint8> aad=new Vector<uint8>(); readBytes("aad",aad);
+    Vector<uint8> encrypted=aesGcmSeal(key,nonce,aad,plain); writeBytes("sealed",encrypted);
+    Vector<uint8> wire=new Vector<uint8>(); readBytes("reference",wire);
+    try {
+        SecretBytes opened=aesGcmOpen(key,nonce,aad,wire,0); if (opened.size()!=plain.size()) { return 2; }
+        int32 i=0; while (i<plain.size()) { if (opened.get(i)!=plain.get(i)) { return 3; } i=i+1; }
+    } catch (AesError.Authentication bad) { return 4; }
+    return 0;
+}

@@ -1,0 +1,12 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+import p256
+int32 main() {
+    try {
+        SecretBytes scalar=p256Generate();
+        Vector<uint8> own=p256Public(scalar); SecretBytes secret=p256Shared(scalar,own);
+        if (secret.size()!=32) { return 2; }
+        writeBytes("output",own);
+        return 0;
+    } catch (Exception failure) { return 1; }
+}

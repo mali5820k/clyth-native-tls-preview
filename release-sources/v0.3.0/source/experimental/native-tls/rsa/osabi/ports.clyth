@@ -1,0 +1,9 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+// Scalar-only ABI contract for the Linux private-signer descriptor adapter.
+// The source-only fallback refuses access. The package builder checks that
+// separately compiled references match the native definitions exactly.
+int32 rsaPrivateOctet() { return -1; }
+int32 rsaKeyExtent() { return -1; }
+int32 rsaNowDecimal(int32 i) { return -1; }
+int32 rsaArmDeadline(int32 armed) { return -1; }

@@ -1,0 +1,11 @@
+{
+  "name": "web",
+  "version": "0.1.0",
+  "license": "MIT",
+  "credits": ["Muhammad H. Ali (mali5820k)"],
+  "dependencies": ["h2wire@0.1.0"],
+  "resources": [
+    "README.md", "examples/hello.clyth", "examples/service.clyth", "examples/feed.clyth",
+    "build-workers.sh", "build-feed.sh", "linux/workers.c"
+  ]
+}

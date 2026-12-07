@@ -1,0 +1,16 @@
+{
+  "name": "x509",
+  "version": "0.3.0",
+  "license": "MIT AND Apache-2.0",
+  "credits": [
+    "Muhammad H. Ali (mali5820k)",
+    "The Mbed TLS Contributors"
+  ],
+  "dependencies": [
+    "sha256@0.1.0"
+  ],
+  "resources": [
+    "README.md",
+    "PROVENANCE.json"
+  ]
+}

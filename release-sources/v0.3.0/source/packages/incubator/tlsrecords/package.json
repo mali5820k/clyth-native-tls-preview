@@ -1,0 +1,12 @@
+{
+  "name": "tlsrecords",
+  "version": "0.2.0",
+  "license": "MIT",
+  "credits": [
+    "Muhammad H. Ali (mali5820k)"
+  ],
+  "dependencies": [],
+  "resources": [
+    "README.md"
+  ]
+}

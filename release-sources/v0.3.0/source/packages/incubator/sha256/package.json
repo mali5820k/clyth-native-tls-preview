@@ -1,0 +1,12 @@
+{
+  "name": "sha256",
+  "version": "0.1.0",
+  "license": "MIT",
+  "credits": [
+    "Muhammad H. Ali (mali5820k)"
+  ],
+  "dependencies": [],
+  "resources": [
+    "README.md"
+  ]
+}

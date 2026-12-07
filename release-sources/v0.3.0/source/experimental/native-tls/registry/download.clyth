@@ -1,0 +1,22 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+// Qualification-only program using the same HTTP parser and strict native TLS provider.
+import digest
+string pkgArg(view<ProcessControl> p,int32 at) {
+    Vector<uint8> text=new Vector<uint8>();int32 i=0;int32 c=p.argumentByte(at,i);
+    while(c>=0){text.push(cast<uint8>(c));i=i+1;c=p.argumentByte(at,i);}
+    return string_from_bytes(text);
+}
+int32 main() {
+    try {
+        ProcessControl process=new ProcessControl();
+        FileStream send=new FileStream("/proc/self/fd/3","wb");
+        FileStream receive=new FileStream("/proc/self/fd/4","rb");
+        PkgOS os=new PkgOS(send,receive);
+        string body=pkgGet(pkgArg(process,1),os);
+        Vector<uint8> bytes=string_to_bytes(body);
+        int32 wrote=writeBytes(pkgArg(process,2),bytes);
+        if(wrote!=bytes.size()){return 2;}
+        emitText(blake2b256(bytes));emitByte(10);return 0;
+    }catch(Exception reason){emitText(reason.message);emitByte(10);return 1;}
+}

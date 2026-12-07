@@ -1,0 +1,11 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+import x509
+int32 main() {
+    try {
+        Vector<uint8> n=new Vector<uint8>(); readBytes("modulus",n);
+        Vector<uint8> t=new Vector<uint8>(); readBytes("digest",t);
+        Vector<uint8> s=new Vector<uint8>(); readBytes("peer.sig",s);
+        x509VerifyTls13Server(n,t,s); return 0;
+    } catch (Exception failure) { return 1; }
+}
