@@ -1,0 +1,14 @@
+{
+  "archive": "https://github.com/mali5820k/clyth-native-tls-preview/releases/download/v0.4.0/clyth-native-tls-experimental-0.4.0-x86_64-linux-musl.tar.gz",
+  "archiveContainsSources": true,
+  "compiler": "1.0.0",
+  "id": "native-tls-preview",
+  "installMethod": "manual tar extraction",
+  "repository": "https://github.com/mali5820k/clyth-native-tls-preview",
+  "repositoryName": "clyth-native-tls-preview",
+  "scope": "Experimental native RSA, TLS interoperability and clythp transport; adds authenticated direct CRLs and explicit certificate policies. Review qualification boundaries in the independent release. The installed SDK continues to use the OpenSSL fallback.",
+  "sha256": "f49cc2979ea28c58f821cccc325b99a69c8e7a6d0f914f3faa70deb0fba7c8a6",
+  "status": "experimental",
+  "target": "x86_64-linux-musl",
+  "version": "0.4.0"
+}
