@@ -1,0 +1,164 @@
+--- a/tlsclient/client.clyth
++++ b/tlsclient/client.clyth
+@@ -16,8 +16,11 @@
+     data.push(1); data.push(1); tlsExtension(extensions,45,data); data.clear();
+     data.push(2); tlsWidth(data,772,2); tlsExtension(extensions,43,data); data.clear();
+     tlsWidth(data,2,2); tlsWidth(data,29,2); tlsExtension(extensions,10,data); data.clear();
+-    tlsWidth(data,4,2); tlsWidth(data,2052,2); tlsWidth(data,1025,2);
++    tlsWidth(data,6,2); tlsWidth(data,2052,2); tlsWidth(data,1027,2); tlsWidth(data,1283,2);
+     tlsExtension(extensions,13,data); data.clear();
++    tlsWidth(data,16,2); tlsWidth(data,1025,2); tlsWidth(data,1281,2); tlsWidth(data,1537,2);
++    tlsWidth(data,2052,2); tlsWidth(data,2053,2); tlsWidth(data,2054,2);
++    tlsWidth(data,1027,2); tlsWidth(data,1283,2); tlsExtension(extensions,50,data); data.clear();
+     tlsWidth(data,36,2); tlsWidth(data,29,2); tlsWidth(data,32,2); tlsAppend(data,share,0,32);
+     tlsExtension(extensions,51,data);
+     if (protocol.length>0) {
+@@ -100,7 +103,7 @@
+ void tlsCheckExtensions(view<Vector<uint8>> msg,view<TlsTransport> stream) {
+     tlsCheckProtocolExtensions(msg,stream,"");
+ }
+-Vector<uint8> tlsPeerCertificate(view<Vector<uint8>> msg,view<Vector<uint8>> root,string name,string utc) {
++X509ServerKey tlsPeerCertificate(view<Vector<uint8>> msg,view<Vector<uint8>> root,string name,string utc) {
+     tlsExpect(msg.size()>=13 && msg[4]==0 && tlsNumber(msg,5,3)==msg.size()-8,"invalid server certificate list");
+     int32 n=tlsNumber(msg,8,3); tlsExpect(n>0 && n<=msg.size()-13,"invalid leaf DER length");
+     Vector<uint8> leaf=new Vector<uint8>(); tlsAppend(leaf,msg,11,n);
+@@ -118,7 +121,7 @@
+         tlsExpect(tlsNumber(msg,at,2)==0,"unsupported issuer certificate extensions");
+         at=at+2; count=count+1;
+     }
+-    return x509VerifyServerPath(leaf,issuers,root,name,utc);
++    return x509AuthenticateServer(leaf,issuers,root,name,utc);
+ }
+ // The transcript is public wire data. Hash it by borrowing the vector. Only
+ // the fixed SHA-256 digest crosses into the HKDF/HMAC secret-buffer interface.
+@@ -321,14 +324,22 @@
+     Vector<uint8> extensions=flight.next(8,stream,rxHs); tlsCheckProtocolExtensions(extensions,stream,protocol);
+     tlsAppend(transcript,extensions,0,extensions.size());
+     Vector<uint8> cert=flight.next(11,stream,rxHs);
+-    Vector<uint8> modulus=tlsPeerCertificate(cert,root,name,trustedUtc); tlsAppend(transcript,cert,0,cert.size());
++    X509ServerKey key=tlsPeerCertificate(cert,root,name,trustedUtc); tlsAppend(transcript,cert,0,cert.size());
+     Vector<uint8> verify=flight.next(15,stream,rxHs);
+-    stream.requirePeer(tlsNumber(verify,4,2)==2052,47,"unsupported CertificateVerify signature scheme");
+-    tlsExpect(tlsNumber(verify,6,2)==verify.size()-8,"invalid TLS RSA-PSS CertificateVerify scheme or length");
++    int32 scheme=tlsNumber(verify,4,2);
++    stream.requirePeer(scheme==key.scheme,47,"CertificateVerify scheme does not match the authenticated public key");
++    tlsExpect(tlsNumber(verify,6,2)==verify.size()-8,"invalid TLS CertificateVerify length");
+     Vector<uint8> signature=new Vector<uint8>(); tlsAppend(signature,verify,8,verify.size()-8);
+     Vector<uint8> cvDigest=tlsTranscriptHash(transcript);
+     stream.setSignatureAlert(51);
+-    x509VerifyTls13Server(modulus,cvDigest,signature); tlsAppend(transcript,verify,0,verify.size());
++    Vector<uint8> signedBytes=new Vector<uint8>(); int32 j=0;
++    while (j<64) { signedBytes.push(32); j=j+1; }
++    string context="TLS 1.3, server CertificateVerify";
++    j=0; while (j<cast<int32>(context.length)) { signedBytes.push(cast<uint8>(context[j])); j=j+1; }
++    signedBytes.push(0); tlsAppend(signedBytes,cvDigest,0,cvDigest.size());
++    try { x509VerifyServerProof(key,scheme,signedBytes,signature); }
++    catch (X509Error bad) { stream.requirePeer(false,51,"invalid TLS CertificateVerify signature"); }
++    tlsAppend(transcript,verify,0,verify.size());
+     Vector<uint8> finished=flight.next(20,stream,rxHs);
+     tlsExpect(finished.size()==36,"invalid Finished length");
+     stream.requirePeer(flight.exhausted(),10,"trailing handshake bytes after Finished");
+--- a/tlsserver/identity.clyth
++++ b/tlsserver/identity.clyth
+@@ -4,6 +4,20 @@
+ // algorithm readers are supplied by the separately attributed x509 module.
+ struct TlsServerIdentity {
+     private Vector<uint8> messageBody;
++    private Vector<int32> certificateSchemes;
++    bool peerAccepts(view<Set<int32>> offered) {
++        int32 i=0; while (i<this.certificateSchemes.size()) {
++            if (!offered.contains(this.certificateSchemes[i])) { return false; } i=i+1;
++        }
++        return true;
++    }
++    private int32 wireScheme(int32 kind) {
++        if (kind==1) { return 1025; } if (kind==2) { return 2052; }
++        if (kind==3) { return 1281; } if (kind==4) { return 1537; }
++        if (kind==5) { return 1027; } if (kind==6) { return 1283; }
++        if (kind==8) { return 2053; } if (kind==9) { return 2054; }
++        tlsExpect(false,"unsupported certificate signature scheme"); return 0;
++    }
+ 
+     constructor(view<Vector<uint8>> leaf,view<Vector<uint8>> intermediates) {
+         tlsExpect(leaf.size()>0 && leaf.size()<=65536,"invalid TLS server leaf size");
+@@ -32,12 +46,15 @@
+         X509Field cert=der.field(raw,48); der.done();
+         X509Reader outer=new X509Reader(cert.body,cert.end);
+         X509Field signedPart=outer.field(raw,48); X509Field algorithm=outer.field(raw,48);
+-        x509Algorithm(raw,algorithm,"2a864886f70d01010b");
++        int32 kind=x509SignatureAlgorithm(raw,algorithm);
+         X509Field signature=outer.field(raw,3); outer.done();
+         X509Reader fields=new X509Reader(signedPart.body,signedPart.end);
+         X509Field version=fields.field(raw,160); X509Field serial=fields.field(raw,2);
+         X509Field signedAlgorithm=fields.field(raw,48);
+-        x509Algorithm(raw,signedAlgorithm,"2a864886f70d01010b");
++        tlsExpect(algorithm.end-algorithm.start==signedAlgorithm.end-signedAlgorithm.start &&
++                  x509EqualRange(raw,algorithm.start,raw,signedAlgorithm.start,algorithm.end-algorithm.start),
++                  "certificate signature algorithm identifiers differ");
++        this.certificateSchemes.push(this.wireScheme(kind));
+         X509Field issuer=fields.field(raw,48); X509Field validity=fields.field(raw,48);
+         X509Field subject=fields.field(raw,48);
+         if (expected.size()>0) {
+--- a/tlsserver/hello.clyth
++++ b/tlsserver/hello.clyth
+@@ -45,7 +45,7 @@
+     Vector<uint8> session;
+     Vector<uint8> share;
+     bool dns; bool alpn; bool group; bool signature; bool version;
+-    bool fallbackCert; bool explicitCert; bool certScheme;
++    Set<int32> fallbackCert; bool explicitCert; Set<int32> certSchemes;
+ 
+     void extension(int32 kind,view<ServerCursor> data,string name,string protocol) {
+         if (kind==43) {
+@@ -54,11 +54,15 @@
+             ServerCursor algorithms=data.vector(2);
+             if (kind==10) { this.group=algorithms.offers(29); }
+             else {
+-                if (kind==50) { this.explicitCert=true; this.certScheme=algorithms.offers(1025); }
+-                else {
+-                    int32 start=algorithms.at;
+-                    this.signature=algorithms.offers(2052); algorithms.at=start;
+-                    this.fallbackCert=algorithms.offers(1025);
++                tlsExpect(algorithms.remaining()>=2 && algorithms.remaining()%2==0,"invalid signature scheme list");
++                if (kind==50) { this.explicitCert=true; }
++                while (algorithms.remaining()>0) {
++                    int32 scheme=algorithms.take(2);
++                    if (kind==50) { this.certSchemes.add(scheme); }
++                    else {
++                        if (scheme==2052) { this.signature=true; }
++                        this.fallbackCert.add(scheme);
++                    }
+                 }
+             }
+         } else { if (kind==51) {
+@@ -97,9 +101,9 @@
+         } } } } }
+         tlsExpect(data.remaining()==0,"trailing extension bytes");
+     }
+-    bool acceptsCertificate() {
+-        if (this.explicitCert) { return this.certScheme; }
+-        return this.fallbackCert;
++    bool acceptsCertificate(view<TlsServerIdentity> identity) {
++        if (this.explicitCert) { return identity.peerAccepts(this.certSchemes); }
++        return identity.peerAccepts(this.fallbackCert);
+     }
+     void parse(view<Vector<uint8>> message,view<TlsTransport> transport,string name,string protocol) {
+         ServerCursor hello=new ServerCursor(message,4,message.size());
+@@ -128,7 +132,6 @@
+         transport.requirePeer(this.version,70,"TLS 1.3 is required");
+         transport.requirePeer(this.dns,112,"unrecognized SNI name");
+         transport.requirePeer(this.alpn,120,"required ALPN unavailable");
+-        transport.requirePeer(this.acceptsCertificate(),40,"peer cannot verify provisioned certificate signature");
+         transport.requirePeer(this.group && this.signature && this.share.size()==32,40,"incompatible key exchange or signature");
+     }
+ }
+--- a/tlsserver/handshake.clyth
++++ b/tlsserver/handshake.clyth
+@@ -58,6 +58,7 @@
+     Vector<uint8> transcript=serverReadHello(transport);
+     ServerOffer offer=new ServerOffer();
+     offer.parse(transcript,transport,dns,protocol);
++    transport.requirePeer(offer.acceptsCertificate(identity),40,"peer cannot verify configured certificate chain");
+     SecretBytes ephemeral=new SecretBytes(32); ephemeral.randomize();
+     Vector<uint8> publicShare=x25519Public(ephemeral); SecretBytes shared=x25519Shared(ephemeral,offer.share);
+     ephemeral.erase();

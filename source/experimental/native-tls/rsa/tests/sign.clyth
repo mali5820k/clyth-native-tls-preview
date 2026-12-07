@@ -1,0 +1,14 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+import rsasecret
+int32 main() {
+    try {
+        // Transient test-only input files contain newly generated qualification keys.
+        Vector<uint8> input=new Vector<uint8>(); readBytes("key.der",input);
+        SecretBytes secret=new SecretBytes(input.size()); int32 i=0;
+        while (i<input.size()) { secret.set(i,input[i]); i=i+1; }
+        NativeTlsSigner signer=rsImportPkcs1(secret); secret.erase();
+        Vector<uint8> transcript=new Vector<uint8>(); readBytes("digest",transcript);
+        Vector<uint8> sig=signer.sign(transcript); writeBytes("sig",sig); return 0;
+    } catch (Exception failure) { emitText(failure.message); emitByte(10); return 1; }
+}

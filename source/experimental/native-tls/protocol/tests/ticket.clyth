@@ -1,0 +1,42 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+import tlsclient
+
+bool ticketCase(string body,int32 cut,int32 alert,view<TlsTicketDiscard> parser) {
+    TlsTransport transport=new TlsTransport(new TcpSocket(),new Vector<FileStream>());
+    SecretBytes bytes=new SecretBytes(cast<int32>(body.length));
+    int32 i=0;
+    while (i<bytes.size()) { bytes.set(i,cast<uint8>(body[i])); i=i+1; }
+    try {
+        parser.begin(bytes.size(),transport);
+        parser.consume(bytes,0,cut,transport);
+        parser.consume(bytes,cut,bytes.size()-cut,transport);
+    } catch (TlsClientError.InvalidPeer rejected) {
+        return cast<int32>(transport.rejectionCode())==alert && alert!=0;
+    }
+    return alert==0;
+}
+bool allCuts(string suffix,int32 alert,view<TlsTicketDiscard> parser) {
+    string body="\0\0\0\x3c\0\0\0\x01"+suffix;
+    int32 i=0;
+    while (i<=cast<int32>(body.length)) {
+        if (!ticketCase(body,i,alert,parser)) { return false; }
+        i=i+1;
+    }
+    return true;
+}
+int32 main() {
+    TlsTicketDiscard parser=new TlsTicketDiscard();
+    if (!allCuts("\0\0\x01X\0\0",0,parser)) { return 1; }
+    if (!allCuts("\x02ab\0\x03x\0z\0\x0c\x9a\x9a\0\0\0\x2a\0\x04\xff\xff\xff\xff",0,parser)) { return 2; }
+    if (!allCuts("\0\0\0\0\0\0",50,parser)) { return 3; }
+    if (!allCuts("\x12\0\x01X\0\0",50,parser)) { return 4; }
+    if (!allCuts("\0\xff\xffX\0\0",50,parser)) { return 5; }
+    if (!allCuts("\0\0\x01X\0\x01",50,parser)) { return 6; }
+    if (!allCuts("\0\0\x01X\0\x02xx",50,parser)) { return 7; }
+    if (!allCuts("\0\0\x01X\0\x04\x9a\x9a\0\x02",50,parser)) { return 8; }
+    if (!allCuts("\0\0\x01X\0\x08\x9a\x9a\0\0\x9a\x9a\0\0",47,parser)) { return 9; }
+    if (!allCuts("\0\0\x01X\0\x07\0\x2a\0\x03abc",50,parser)) { return 10; }
+    if (!allCuts("\0\0\x01X\0\x04\0\x2b\0\0",47,parser)) { return 11; }
+    return 0;
+}

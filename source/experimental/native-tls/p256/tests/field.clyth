@@ -1,0 +1,16 @@
+// SPDX-FileCopyrightText: 2026 Muhammad H. Ali
+// SPDX-License-Identifier: MIT
+// Fixed-schedule representative operands for machine-level evidence.
+import p256
+int32 main() {
+    Vector<uint8> v=new Vector<uint8>(); readBytes("scalar",v);
+    if (v.size()!=32) { return 2; }
+    SecretBytes a=new SecretBytes(50*36); p256Constants(a);
+    int32 i=0; while (i<32) {
+        p256AccumulateByte(a,0,v[i]); p256AccumulateByte(a,1,v[31-i]); i=i+1;
+    }
+    p256Mul(a,0,0,41); p256Mul(a,1,1,41);
+    p256Mul(a,2,1,0); p256Add(a,3,0,1); p256Sub(a,4,0,1);
+    p256Pick(a,5,3,4,bit_and(cast<uint32>(v[0]),1)); p256Add(a,6,5,2);
+    return 0;
+}

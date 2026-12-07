@@ -1,0 +1,29 @@
+// SPDX-FileCopyrightText: 2022 Muhammad H. Ali (mali5820k)
+// SPDX-License-Identifier: MIT
+import tlsclient
+string peerArg(view<ProcessControl> process,int32 n) {
+    Vector<uint8> data=new Vector<uint8>(); int32 i=0; int32 b=process.argumentByte(n,i);
+    while (b>=0) { data.push(cast<uint8>(b)); i=i+1; b=process.argumentByte(n,i); }
+    return string_from_bytes(data);
+}
+TlsClientChannel peerChannel(view<Vector<uint8>> root,string name,string utc,string protocol) {
+    if (protocol.length==0) { return tlsConnectPipes("/proc/self/fd/0","/proc/self/fd/1",root,name,utc); }
+    Vector<FileStream> files=new Vector<FileStream>();
+    files.push(new FileStream("/proc/self/fd/0","rb")); files.push(new FileStream("/proc/self/fd/1","wb"));
+    TlsTransport stream=new TlsTransport(new TcpSocket(),files.transfer()); stream.pipes();
+    TlsClientEpochs keys=tlsNegotiateProtocol(stream,root,name,utc,protocol);
+    return new TlsClientChannel(stream.transfer(),keys.transfer());
+}
+int32 main() {
+    try {
+        ProcessControl process=new ProcessControl();
+        Vector<uint8> root=new Vector<uint8>(); readBytes("root.der",root);
+        TlsClientChannel session=peerChannel(root,peerArg(process,1),peerArg(process,2),peerArg(process,3));
+        SecretBytes request=new SecretBytes(6); request.set(0,67); request.set(1,108); request.set(2,121);
+        request.set(3,116); request.set(4,104); session.write(request);
+        SecretBytes response=session.read();
+        if (response.size()!=5 || response.get(0)!=112 || response.get(1)!=101 || response.get(2)!=101 || response.get(3)!=114 || response.get(4)!=0) { return 9; }
+        SecretBytes end=session.read(); if (!session.peerClosed() || end.size()!=0) { return 10; }
+        session.closeWrite(); return 0;
+    } catch (Exception reason) { writeFile("failure",reason.message); return 3; }
+}

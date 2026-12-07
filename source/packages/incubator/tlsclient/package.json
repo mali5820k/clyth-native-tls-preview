@@ -1,0 +1,19 @@
+{
+  "name": "tlsclient",
+  "version": "0.3.0",
+  "license": "MIT",
+  "credits": [
+    "Muhammad H. Ali (mali5820k)"
+  ],
+  "dependencies": [
+    "sha256@0.1.0",
+    "tlskeys@0.1.0",
+    "tlsrecords@0.2.0",
+    "x25519@0.1.0",
+    "x509@0.2.0"
+  ],
+  "resources": [
+    "README.md",
+    "examples/get.clyth"
+  ]
+}

@@ -1,0 +1,19 @@
+// SPDX-FileCopyrightText: 2022 Muhammad H. Ali (mali5820k)
+// SPDX-License-Identifier: MIT
+import tlsclient
+int32 main() {
+    try {
+        Vector<uint8> root=new Vector<uint8>(); readBytes("root.der",root);
+        Vector<uint8> timeBytes=new Vector<uint8>(); readBytes("utc",timeBytes); string utc=string_from_bytes(timeBytes);
+        TlsClientChannel channel=tlsConnectPipes("/proc/self/fd/0","/proc/self/fd/1",root,"api.example.test",utc);
+        SecretBytes query=new SecretBytes(3); query.set(0,65); query.set(2,90); channel.write(query);
+        int32 i=1;
+        while (i<=3) {
+            SecretBytes input=channel.read();
+            if (input.size()!=2 || input.get(0)!=cast<uint8>(i) || input.get(1)!=0) { return 4; }
+            channel.write(input); i=i+1;
+        }
+        SecretBytes end=channel.read(); if (end.size()!=0 || !channel.peerClosed()) { return 5; }
+        channel.closeWrite(); return 0;
+    } catch (Exception e) { writeFile("failure",e.identity+": "+e.message); return 6; }
+}

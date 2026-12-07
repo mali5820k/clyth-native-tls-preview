@@ -1,0 +1,361 @@
+// SPDX-FileCopyrightText: 2022 Muhammad H. Ali (mali5820k)
+// SPDX-License-Identifier: MIT
+// Restricted TLS 1.3 client from RFC 8446 sections 4, 5 and 7.
+// Mbed TLS 3.6.7 ssl_tls13_client.c is a state-order cross-check.
+import sha256
+Vector<uint8> tlsClientHelloWithProtocol(string name,view<Vector<uint8>> share,string protocol) {
+    tlsExpect(x509Dns(name) && share.size()==32,"expected a DNS name and X25519 key");
+    Vector<uint8> body=new Vector<uint8>(); tlsWidth(body,771,2);
+    SecretBytes random=new SecretBytes(32); random.randomize();
+    int32 i=0; while (i<32) { body.push(random.get(i)); i=i+1; }
+    body.push(0); tlsWidth(body,2,2); tlsWidth(body,4867,2); body.push(1); body.push(0);
+    Vector<uint8> extensions=new Vector<uint8>(); Vector<uint8> data=new Vector<uint8>();
+    int32 size=cast<int32>(name.length); tlsWidth(data,size+3,2); data.push(0); tlsWidth(data,size,2);
+    i=0; while (i<size) { data.push(cast<uint8>(name[i])); i=i+1; }
+    tlsExtension(extensions,0,data); data.clear();
+    data.push(2); tlsWidth(data,772,2); tlsExtension(extensions,43,data); data.clear();
+    tlsWidth(data,2,2); tlsWidth(data,29,2); tlsExtension(extensions,10,data); data.clear();
+    tlsWidth(data,4,2); tlsWidth(data,2052,2); tlsWidth(data,1025,2);
+    tlsExtension(extensions,13,data); data.clear();
+    tlsWidth(data,36,2); tlsWidth(data,29,2); tlsWidth(data,32,2); tlsAppend(data,share,0,32);
+    tlsExtension(extensions,51,data);
+    if (protocol.length>0) {
+        tlsExpect(protocol.length<=255,"ALPN identifier exceeds 255 bytes");
+        int32 bytes=cast<int32>(protocol.length);
+        data.clear(); tlsWidth(data,bytes+1,2); data.push(cast<uint8>(bytes));
+        i=0; while (i<bytes) { data.push(cast<uint8>(protocol[i])); i=i+1; }
+        tlsExtension(extensions,16,data);
+    }
+    tlsWidth(body,extensions.size(),2); tlsAppend(body,extensions,0,extensions.size());
+    return tlsFrame(1,body);
+}
+Vector<uint8> tlsClientHello(string name,view<Vector<uint8>> share) {
+    return tlsClientHelloWithProtocol(name,share,"");
+}
+Vector<uint8> tlsServerShare(view<Vector<uint8>> msg,view<TlsTransport> stream) {
+    stream.requirePeer(msg.size()>=44,50,"truncated ServerHello");
+    stream.requirePeer(tlsNumber(msg,4,2)==771 && msg[38]==0,47,"unsupported ServerHello version or session ID");
+    stream.requirePeer(tlsNumber(msg,39,2)==4867 && msg[41]==0,47,"peer did not select TLS_CHACHA20_POLY1305_SHA256");
+    tlsExpect(tlsNumber(msg,42,2)==msg.size()-44,"invalid ServerHello extensions length");
+    bool sawVersion=false; Vector<uint8> key=new Vector<uint8>(); int32 at=44;
+    while (at<msg.size()) {
+        int32 kind=tlsNumber(msg,at,2); int32 n=tlsNumber(msg,at+2,2); at=at+4;
+        tlsExpect(at<=msg.size()-n,"truncated ServerHello extension");
+        if (kind==43) {
+            stream.requirePeer(!sawVersion,47,"duplicate selected version");
+            tlsExpect(n==2,"invalid selected version length");
+            stream.requirePeer(tlsNumber(msg,at,2)==772,47,"invalid TLS selected version");
+            sawVersion=true;
+        }
+        else {
+            stream.requirePeer(kind==51,110,"unexpected ServerHello extension");
+            stream.requirePeer(key.size()==0 && n==36 && tlsNumber(msg,at,2)==29 && tlsNumber(msg,at+2,2)==32,47,"unsupported/repeated ServerHello extension or retry request");
+            tlsAppend(key,msg,at+4,32);
+        }
+        at=at+n;
+    }
+    stream.requirePeer(sawVersion && key.size()==32,109,"missing required ServerHello extension");
+    // Retry uses a different key_share encoding. Reject its fixed random even
+    // if a malformed peer supplies an ordinary key share as well.
+    string retry="cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c";
+    string digits="0123456789abcdef"; bool same=true; int32 i=0;
+    while (i<32) {
+        int32 byte=cast<int32>(msg[6+i]); if (digits[byte/16]!=retry[i*2] || digits[byte%16]!=retry[i*2+1]) { same=false; }
+        i=i+1;
+    }
+    stream.requirePeer(!same,40,"HelloRetryRequest outside supported profile");
+    return key.transfer();
+}
+void tlsCheckProtocolExtensions(view<Vector<uint8>> msg,view<TlsTransport> stream,string protocol) {
+    tlsExpect(tlsNumber(msg,4,2)==msg.size()-6,"invalid EncryptedExtensions length");
+    int32 pos=6; bool ack=false; bool groups=false; bool selected=false;
+    while (pos<msg.size()) {
+        int32 kind=tlsNumber(msg,pos,2); int32 n=tlsNumber(msg,pos+2,2); pos=pos+4;
+        tlsExpect(pos<=msg.size()-n,"truncated EncryptedExtensions");
+        if (kind==0) { tlsExpect(!ack && n==0,"invalid DNS acknowledgement"); ack=true; }
+        else {
+            if (kind==16) {
+                stream.requirePeer(protocol.length>0,110,"peer sent unsolicited ALPN selection");
+                stream.requirePeer(!selected,47,"duplicate ALPN selection");
+                stream.requirePeer(n>=4 && tlsNumber(msg,pos,2)==n-2 && cast<int32>(msg[pos+2])==n-3,
+                                   50,"malformed ALPN selection");
+                int32 count=n-3;
+                stream.requirePeer(cast<int64>(count)==protocol.length,47,"peer selected an unoffered protocol");
+                int32 i=0; while (i<count) {
+                    stream.requirePeer(msg[pos+3+i]==cast<uint8>(protocol[i]),47,"peer selected an unoffered protocol");
+                    i=i+1;
+                }
+                selected=true;
+            } else {
+                stream.requirePeer(kind==10,110,"unexpected EncryptedExtensions entry");
+                tlsExpect(!groups && n>=4 && n%2==0 && tlsNumber(msg,pos,2)==n-2,"unexpected or malformed EncryptedExtensions");
+                groups=true;
+            }
+        }
+        pos=pos+n;
+    }
+    stream.requirePeer(protocol.length==0 || selected,120,"peer did not negotiate the required application protocol");
+}
+void tlsCheckExtensions(view<Vector<uint8>> msg,view<TlsTransport> stream) {
+    tlsCheckProtocolExtensions(msg,stream,"");
+}
+Vector<uint8> tlsPeerCertificate(view<Vector<uint8>> msg,view<Vector<uint8>> root,string name,string utc) {
+    tlsExpect(msg.size()>=13 && msg[4]==0 && tlsNumber(msg,5,3)==msg.size()-8,"invalid server certificate list");
+    int32 n=tlsNumber(msg,8,3); tlsExpect(n>0 && n<=msg.size()-13,"invalid leaf DER length");
+    Vector<uint8> leaf=new Vector<uint8>(); tlsAppend(leaf,msg,11,n);
+    int32 at=11+n; tlsExpect(tlsNumber(msg,at,2)==0,"unsupported per-certificate extensions"); at=at+2;
+    Vector<uint8> issuers=new Vector<uint8>(); int32 count=0;
+    while (at<msg.size()) {
+        tlsExpect(count<5,"too many certificates in server certificate list");
+        int32 size=tlsNumber(msg,at,3); at=at+3;
+        tlsExpect(size>0 && size<=msg.size()-at-2,"truncated issuer certificate entry");
+        // A TLS CertificateEntry must contain exactly one DER SEQUENCE. Keep
+        // entry boundaries intact before handing the bounded pool to X.509.
+        X509Reader envelope=new X509Reader(at,at+size);
+        X509Field der=envelope.field(msg,48); envelope.done();
+        tlsAppend(issuers,msg,at,size); at=at+size;
+        tlsExpect(tlsNumber(msg,at,2)==0,"unsupported issuer certificate extensions");
+        at=at+2; count=count+1;
+    }
+    return x509VerifyServerPath(leaf,issuers,root,name,utc);
+}
+// The transcript is public wire data. Hash it by borrowing the vector. Only
+// the fixed SHA-256 digest crosses into the HKDF/HMAC secret-buffer interface.
+int32 tlsDigestDigit(uint8 ascii) {
+    int32 digit=cast<int32>(ascii);
+    if (digit>=97) { return digit-87; }
+    return digit-48;
+}
+Vector<uint8> tlsTranscriptHash(view<Vector<uint8>> transcript) {
+    Sha256 hash=new Sha256(); hash.update(transcript,0,transcript.size());
+    string hex=hash.finishHex(); Vector<uint8> digest=new Vector<uint8>(); digest.reserve(32);
+    int32 i=0; while (i<32) {
+        int32 high=tlsDigestDigit(cast<uint8>(hex[2*i]));
+        int32 low=tlsDigestDigit(cast<uint8>(hex[2*i+1]));
+        digest.push(cast<uint8>(high*16+low)); i=i+1;
+    }
+    return digest.transfer();
+}
+SecretBytes tlsDigest(view<Vector<uint8>> transcript) {
+    Vector<uint8> digest=tlsTranscriptHash(transcript);
+    return tlsSecret(digest);
+}
+SecretBytes tlsFinished(view<SecretBytes> traffic,view<SecretBytes> digest) {
+    SecretBytes empty=new SecretBytes(0); SecretBytes key=tls13ExpandLabel(traffic,"finished",empty,32);
+    HmacSha256 mac=new HmacSha256(newSecretSha256(),newSecretSha256(),key);
+    mac.update(digest); return mac.finish();
+}
+Tls13Records tlsDirection(view<SecretBytes> traffic) {
+    SecretBytes empty=new SecretBytes(0);
+    return new Tls13Records(tls13ExpandLabel(traffic,"key",empty,32),tls13ExpandLabel(traffic,"iv",empty,12));
+}
+struct TlsClientEpochs {
+    private Tls13Records inbound;
+    private Tls13Records outbound;
+    private bool usable;
+    private bool readClosed;
+    private bool writeClosed;
+    constructor(Tls13Records inbound,Tls13Records outbound) {
+        this.inbound=inbound.transfer(); this.outbound=outbound.transfer(); this.usable=true;
+    }
+    // The frontend raises a nominal leaf. Preserve the documented record, peer
+    // and native I/O leaves when closing owned resources after a failed exchange.
+    void abort(view<TlsTransport> stream) {
+        this.usable=false; this.inbound.close(); this.outbound.close(); stream.abort();
+    }
+    private void failed(view<TlsTransport> stream,string identity,string message,bool reading) {
+        if (reading && !this.writeClosed) {
+            uint8 code=0;
+            if (identity=="tlsrecords::RecordError.Authentication") { code=20; }
+            if (identity=="tlsrecords::RecordError.InvalidRecord") { code=this.inbound.rejectedAlert(); }
+            if (identity=="tlsclient::TlsClientError.InvalidPeer") { code=stream.rejectionCode(); }
+            tlsSendSealedAlert(stream,this.outbound,code);
+        }
+        this.abort(stream);
+        if (identity=="tlsrecords::RecordError.Authentication") { raise RecordError.Authentication(message); }
+        if (identity=="tlsrecords::RecordError.InvalidRecord") { raise RecordError.InvalidRecord(message); }
+        if (identity=="tlsrecords::RecordError.Exhausted") { raise RecordError.Exhausted(message); }
+        if (identity=="tlsclient::TlsClientError.InvalidPeer") { raise TlsClientError.InvalidPeer(message); }
+        if (identity=="Exception.RuntimeException.NativeFailure") { raise Exception.RuntimeException.NativeFailure(message); }
+        raise TlsClientError.Transport(message);
+    }
+    void write(view<TlsTransport> stream,view<SecretBytes> data) {
+        stream.beginOperation(); this.writeWithinDeadline(stream,data);
+    }
+    void writeWithinDeadline(view<TlsTransport> stream,view<SecretBytes> data) {
+        if (!this.usable || this.writeClosed) { raise TlsClientError.Closed("TLS send direction closed"); }
+        this.usable=false;
+        try {
+            Vector<uint8> record=this.outbound.seal(data,23,0);
+            tlsWrite(stream,record); this.usable=true;
+        } catch (Exception fault) { this.failed(stream,fault.identity,fault.message,false); }
+    }
+    void closeWrite(view<TlsTransport> stream) {
+        if (!this.usable || this.writeClosed) { raise TlsClientError.Closed("TLS send direction closed"); }
+        this.usable=false;
+        try {
+            stream.beginOperation(); SecretBytes alert=new SecretBytes(2); alert.set(0,1);
+            Vector<uint8> record=this.outbound.seal(alert,21,0); tlsWrite(stream,record);
+            this.writeClosed=true; this.outbound.close();
+            if (this.readClosed) { stream.abort(); }
+            this.usable=true;
+        } catch (Exception fault) { this.failed(stream,fault.identity,fault.message,false); }
+    }
+    bool peerClosed() { return this.readClosed; }
+    private SecretBytes readRecord(view<TlsTransport> stream) {
+        while (true) {
+            Vector<uint8> wire=tlsReadRecord(stream);
+            SecretBytes inner=tlsOpenRecord(stream,this.inbound,wire); int32 n=tlsTypeOffset(inner); uint8 kind=inner.get(n);
+            if (kind==21) {
+                if (inner.get(1)==90) { continue; }
+                stream.requirePeer(inner.get(1)==0,0,"TLS peer reported a fatal alert");
+                SecretBytes closed=new SecretBytes(0); this.readClosed=true; this.inbound.close();
+                if (this.writeClosed) { stream.abort(); }
+                return closed.transfer();
+            }
+            stream.requirePeer(kind==23,10,"unsupported post-handshake control message");
+            SecretBytes result=new SecretBytes(n); int32 i=0;
+            while (i<n) { result.set(i,inner.get(i)); i=i+1; }
+            return result.transfer();
+        }
+        raise TlsClientError.Closed("TLS receive direction closed");
+    }
+    SecretBytes read(view<TlsTransport> stream) {
+        stream.beginOperation(); return this.readWithinDeadline(stream);
+    }
+    SecretBytes readWithinDeadline(view<TlsTransport> stream) {
+        if (!this.usable || this.readClosed) { raise TlsClientError.Closed("TLS receive direction closed"); }
+        this.usable=false;
+        try {
+            SecretBytes result=this.readRecord(stream); this.usable=true; return result.transfer();
+        } catch (Exception fault) { this.failed(stream,fault.identity,fault.message,true); }
+        raise TlsClientError.Closed("TLS session closed");
+    }
+}
+void tlsAbortPlain(view<TlsTransport> stream,uint8 description) {
+    if (description!=0 && stream.canAlert()) {
+        try {
+            Vector<uint8> record=new Vector<uint8>(); record.push(21); record.push(3); record.push(3);
+            record.push(0); record.push(2); record.push(2); record.push(description); stream.tryAlertWrite(record);
+        } catch (Exception ignored) {}
+    }
+    stream.abort();
+}
+SecretBytes tlsReceiveServerHello(view<TlsTransport> stream,view<TlsFlight> flight,
+                                view<SecretBytes> ephemeral,view<Vector<uint8>> transcript) {
+    try {
+        Vector<uint8> hello=flight.hello(stream); Vector<uint8> peer=tlsServerShare(hello,stream);
+        SecretBytes shared=x25519Shared(ephemeral,peer); tlsAppend(transcript,hello,0,hello.size());
+        return shared.transfer();
+    } catch (TlsClientError.InvalidPeer fault) {
+        tlsAbortPlain(stream,stream.rejectionCode()); raise TlsClientError.InvalidPeer(fault.message);
+    } catch (X25519Error.LowOrder fault) {
+        tlsAbortPlain(stream,47); raise X25519Error.LowOrder(fault.message);
+    }
+}
+void tlsVerifyServerFlightProtocol(view<TlsTransport> stream,view<TlsFlight> flight,view<Tls13Records> rxHs,
+                         view<SecretBytes> serverHs,view<Vector<uint8>> transcript,
+                         view<Vector<uint8>> root,string name,string trustedUtc,string protocol) {
+    Vector<uint8> extensions=flight.next(8,stream,rxHs); tlsCheckProtocolExtensions(extensions,stream,protocol);
+    tlsAppend(transcript,extensions,0,extensions.size());
+    Vector<uint8> cert=flight.next(11,stream,rxHs);
+    Vector<uint8> modulus=tlsPeerCertificate(cert,root,name,trustedUtc); tlsAppend(transcript,cert,0,cert.size());
+    Vector<uint8> verify=flight.next(15,stream,rxHs);
+    stream.requirePeer(tlsNumber(verify,4,2)==2052,47,"unsupported CertificateVerify signature scheme");
+    tlsExpect(tlsNumber(verify,6,2)==verify.size()-8,"invalid TLS RSA-PSS CertificateVerify scheme or length");
+    Vector<uint8> signature=new Vector<uint8>(); tlsAppend(signature,verify,8,verify.size()-8);
+    Vector<uint8> cvDigest=tlsTranscriptHash(transcript);
+    stream.setSignatureAlert(51);
+    x509VerifyTls13Server(modulus,cvDigest,signature); tlsAppend(transcript,verify,0,verify.size());
+    Vector<uint8> finished=flight.next(20,stream,rxHs);
+    tlsExpect(finished.size()==36,"invalid Finished length");
+    stream.requirePeer(flight.exhausted(),10,"trailing handshake bytes after Finished");
+    SecretBytes signedHash=tlsDigest(transcript); SecretBytes expected=tlsFinished(serverHs,signedHash);
+    uint32 diff=0; int32 i=0;
+    while (i<32) { diff=bit_or(diff,bit_xor(cast<uint32>(expected.get(i)),cast<uint32>(finished[4+i]))); i=i+1; }
+    stream.requirePeer(diff==0,51,"server Finished authentication failed");
+    tlsAppend(transcript,finished,0,finished.size());
+}
+void tlsVerifyServerFlight(view<TlsTransport> stream,view<TlsFlight> flight,view<Tls13Records> rxHs,
+                         view<SecretBytes> serverHs,view<Vector<uint8>> transcript,
+                         view<Vector<uint8>> root,string name,string trustedUtc) {
+    tlsVerifyServerFlightProtocol(stream,flight,rxHs,serverHs,transcript,root,name,trustedUtc,"");
+}
+TlsClientEpochs tlsHandshakeWithProtocol(view<TlsTransport> stream,view<Vector<uint8>> root,string name,string trustedUtc,string protocol) {
+    stream.beginOperation();
+    SecretBytes ephemeral=new SecretBytes(32); ephemeral.randomize();
+    Vector<uint8> share=x25519Public(ephemeral); Vector<uint8> transcript=tlsClientHelloWithProtocol(name,share,protocol);
+    Vector<uint8> first=tlsPlainRecord(transcript); tlsWrite(stream,first);
+    TlsFlight flight=new TlsFlight();
+    SecretBytes shared=tlsReceiveServerHello(stream,flight,ephemeral,transcript); ephemeral.erase();
+    Vector<uint8> empty=new Vector<uint8>(); SecretBytes emptyHash=tlsDigest(empty);
+    SecretBytes zeros=new SecretBytes(32); SecretBytes early=hkdfExtract(zeros,zeros);
+    SecretBytes derived=tls13ExpandLabel(early,"derived",emptyHash,32); early.erase();
+    SecretBytes handshake=hkdfExtract(derived,shared); shared.erase(); derived.erase();
+    SecretBytes helloHash=tlsDigest(transcript);
+    SecretBytes clientHs=tls13ExpandLabel(handshake,"c hs traffic",helloHash,32);
+    SecretBytes serverHs=tls13ExpandLabel(handshake,"s hs traffic",helloHash,32);
+    Tls13Records txHs=tlsDirection(clientHs); Tls13Records rxHs=tlsDirection(serverHs);
+    try { tlsVerifyServerFlightProtocol(stream,flight,rxHs,serverHs,transcript,root,name,trustedUtc,protocol); }
+    catch (TlsClientError.InvalidPeer fault) { tlsAbortSealed(stream,txHs,stream.rejectionCode()); raise TlsClientError.InvalidPeer(fault.message); }
+    catch (RecordError.Authentication fault) { tlsAbortSealed(stream,txHs,20); raise RecordError.Authentication(fault.message); }
+    catch (RecordError.InvalidRecord fault) { tlsAbortSealed(stream,txHs,rxHs.rejectedAlert()); raise RecordError.InvalidRecord(fault.message); }
+    catch (X509Error.DER fault) { tlsAbortSealed(stream,txHs,42); raise X509Error.DER(fault.message); }
+    catch (X509Error.Identity fault) { tlsAbortSealed(stream,txHs,42); raise X509Error.Identity(fault.message); }
+    catch (X509Error.Signature fault) { tlsAbortSealed(stream,txHs,stream.signatureAlert()); raise X509Error.Signature(fault.message); }
+    catch (X509Error.Profile fault) { tlsAbortSealed(stream,txHs,46); raise X509Error.Profile(fault.message); }
+    catch (X509Error.Time fault) { tlsAbortSealed(stream,txHs,45); raise X509Error.Time(fault.message); }
+    SecretBytes verified=tlsDigest(transcript); SecretBytes clientVerify=tlsFinished(clientHs,verified);
+    Vector<uint8> body=tlsBytes(clientVerify,32); Vector<uint8> final=tlsFrame(20,body);
+    SecretBytes finalPlain=tlsSecret(final);
+    SecretBytes next=tls13ExpandLabel(handshake,"derived",emptyHash,32); handshake.erase();
+    SecretBytes master=hkdfExtract(next,zeros); next.erase();
+    SecretBytes appRead=tls13ExpandLabel(master,"s ap traffic",verified,32);
+    SecretBytes appWrite=tls13ExpandLabel(master,"c ap traffic",verified,32); master.erase();
+    Tls13Records inbound=tlsDirection(appRead); Tls13Records outbound=tlsDirection(appWrite);
+    Vector<uint8> encrypted=txHs.seal(finalPlain,22,0); tlsWrite(stream,encrypted);
+    return new TlsClientEpochs(inbound.transfer(),outbound.transfer());
+}
+
+TlsClientEpochs tlsHandshake(view<TlsTransport> stream,view<Vector<uint8>> root,string name,string trustedUtc) {
+    return tlsHandshakeWithProtocol(stream,root,name,trustedUtc,"");
+}
+TlsClientEpochs tlsNegotiateProtocol(view<TlsTransport> stream,view<Vector<uint8>> root,string name,string trustedUtc,string protocol) {
+    if (protocol.length<1 || protocol.length>255) {
+        raise TlsClientError.Transport("ALPN requires a protocol identifier of 1 to 255 bytes");
+    }
+    try { return tlsHandshakeWithProtocol(stream,root,name,trustedUtc,protocol); }
+    catch (TlsClientError.Transport fault) { stream.abort(); raise TlsClientError.Transport(fault.message); }
+    catch (Exception.RuntimeException.NativeFailure fault) { stream.abort(); raise Exception.RuntimeException.NativeFailure(fault.message); }
+}
+TlsClientEpochs tlsNegotiate(view<TlsTransport> stream,view<Vector<uint8>> root,string name,string trustedUtc) {
+    try { return tlsHandshake(stream,root,name,trustedUtc); }
+    catch (TlsClientError.Transport fault) { stream.abort(); raise TlsClientError.Transport(fault.message); }
+    catch (Exception.RuntimeException.NativeFailure fault) { stream.abort(); raise Exception.RuntimeException.NativeFailure(fault.message); }
+}
+
+struct TlsClientChannel {
+    private TlsTransport transport;
+    private TlsClientEpochs epochs;
+    constructor(TlsTransport transport,TlsClientEpochs epochs) {
+        this.transport=transport.transfer(); this.epochs=epochs.transfer();
+    }
+    void write(view<SecretBytes> data) { this.epochs.write(this.transport,data); }
+    SecretBytes read() { return this.epochs.read(this.transport); }
+    bool peerClosed() { return this.epochs.peerClosed(); }
+    void closeWrite() { this.epochs.closeWrite(this.transport); }
+    void abort() { this.epochs.abort(this.transport); }
+}
+TlsClientChannel tlsConnectPipes(string input,string output,view<Vector<uint8>> root,string name,string trustedUtc) {
+    Vector<FileStream> files=new Vector<FileStream>(); files.push(new FileStream(input,"rb")); files.push(new FileStream(output,"wb"));
+    TlsTransport stream=new TlsTransport(new TcpSocket(),files.transfer()); stream.pipes();
+    TlsClientEpochs keys=tlsNegotiate(stream,root,name,trustedUtc);
+    return new TlsClientChannel(stream.transfer(),keys.transfer());
+}
+TlsClientChannel tlsConnectLoopback(int32 port,int32 timeoutMs,view<Vector<uint8>> root,string name,string trustedUtc) {
+    TcpSocket socket=new TcpSocket();
+    if (socket.connectLoopback(port)!=0) { raise TlsClientError.Transport("failed to connect to IPv4 loopback peer"); }
+    TlsTransport stream=new TlsTransport(socket.transfer(),new Vector<FileStream>()); stream.connectedSocket(timeoutMs);
+    TlsClientEpochs keys=tlsNegotiate(stream,root,name,trustedUtc);
+    return new TlsClientChannel(stream.transfer(),keys.transfer());
+}

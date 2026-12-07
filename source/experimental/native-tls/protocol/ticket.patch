@@ -1,0 +1,27 @@
+--- a/tlsclient/client.clyth
++++ b/tlsclient/client.clyth
+@@ -165,6 +165,7 @@
+     private uint64 sentUpdates;
+     private int32 headerBytes;
+     private int32 controlKind;
++    private TlsTicketDiscard ticket;
+     private int32 left;
+     private bool replyPending;
+     private bool usable;
+@@ -247,7 +248,7 @@
+                 this.headerBytes=this.headerBytes+1;
+                 if (this.headerBytes==4) {
+                     if (this.controlKind==24) { stream.requirePeer(this.left==1,50,"invalid TLS KeyUpdate length"); }
+-                    else { stream.requirePeer(this.left>=14 && this.left<=131338,50,"invalid session ticket length"); }
++                    else { this.ticket.begin(this.left,stream); }
+                 }
+             } else {
+                 if (this.controlKind==24) {
+@@ -256,6 +257,7 @@
+                 } else {
+                     int32 skip=length-at;
+                     if (skip>this.left) { skip=this.left; }
++                    this.ticket.consume(inner,at,skip,stream);
+                     at=at+skip; this.left=this.left-skip;
+                 }
+                 if (this.left==0) { this.headerBytes=0; }
